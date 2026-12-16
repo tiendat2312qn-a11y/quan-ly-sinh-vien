@@ -28,6 +28,17 @@ def calculate_final_score(attendance, exam):
     return round(attendance * 0.2 + exam * 0.8, 2)
 
 
+def parse_score(value):
+    value = value.strip()
+    if not re.fullmatch(r"\d+(?:[,.]\d{1,2})?", value):
+        raise ValueError("Điểm phải có tối đa 2 chữ số thập phân.")
+    return float(value.replace(",", "."))
+
+
+def format_score(value):
+    return f"{value:.2f}".replace(".", ",")
+
+
 def contains_letters_and_digits(value):
     return any(character.isalpha() for character in value) and any(
         character.isdigit() for character in value
@@ -677,7 +688,8 @@ class StudentManagementApp(tk.Tk):
                 "", "end",
                 values=(
                     row["grade_id"], row["student_id"], row["full_name"], row["subject"],
-                    f'{row["coursework"]:.2f}', f'{row["exam"]:.2f}', f'{row["final_score"]:.2f}',
+                    format_score(row["coursework"]), format_score(row["exam"]),
+                    format_score(row["final_score"]),
                 ),
             )
 
@@ -691,12 +703,15 @@ class StudentManagementApp(tk.Tk):
             messagebox.showwarning("Thiếu môn học", "Vui lòng nhập tên môn học.")
             return
         try:
-            coursework = float(self.grade_fields["coursework"].get())
-            exam = float(self.grade_fields["exam"].get())
+            coursework = parse_score(self.grade_fields["coursework"].get())
+            exam = parse_score(self.grade_fields["exam"].get())
             if not (0 <= coursework <= 10 and 0 <= exam <= 10):
                 raise ValueError
         except ValueError:
-            messagebox.showwarning("Điểm không hợp lệ", "Điểm chuyên cần và điểm thi phải từ 0 đến 10.")
+            messagebox.showwarning(
+                "Điểm không hợp lệ",
+                "Điểm chuyên cần và điểm thi phải từ 0 đến 10, tối đa 2 chữ số thập phân.",
+            )
             return
         grade = {
             "student_id": student_id,
@@ -782,13 +797,13 @@ class StudentManagementApp(tk.Tk):
             if average is None:
                 classification, display = "Chưa có điểm", "-"
             elif average >= 8:
-                classification, display = "Giỏi", f"{average:.2f}"
+                classification, display = "Giỏi", format_score(average)
             elif average >= 6.5:
-                classification, display = "Khá", f"{average:.2f}"
+                classification, display = "Khá", format_score(average)
             elif average >= 5:
-                classification, display = "Trung bình", f"{average:.2f}"
+                classification, display = "Trung bình", format_score(average)
             else:
-                classification, display = "Yếu", f"{average:.2f}"
+                classification, display = "Yếu", format_score(average)
             tree.insert(
                 "", "end",
                 values=(row["student_id"], row["full_name"], row["class_name"], display, classification),
