@@ -1,17 +1,23 @@
+import argparse
 import csv
 import datetime
 import hashlib
+import html
 import hmac
 import re
 import secrets
 import sqlite3
 import tkinter as tk
 from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
+from urllib.parse import parse_qs, urlparse
+import webbrowser
 
 
 DATABASE_PATH = Path(__file__).with_name("students.db")
+SAMPLE_STUDENTS_PATH = Path(__file__).with_name("sinh_vien_mau.csv")
 APP_TITLE = "QUẢN LÝ SINH VIÊN"
 BACKGROUND = "#f3f6fb"
 NAVY = "#172554"
@@ -153,6 +159,67 @@ class Database:
         with self.connect() as connection:
             return connection.execute(query, values).fetchall()
 
+    def seed_sample_students(self):
+        headers = ("Mã sinh viên", "Họ và tên", "Ngày sinh", "Giới tính", "Lớp")
+        with self.connect() as connection:
+            existing_count = connection.execute(
+                "SELECT COUNT(*) FROM students"
+            ).fetchone()[0]
+            if existing_count:
+                return 0
+
+            with SAMPLE_STUDENTS_PATH.open(
+                "r", newline="", encoding="utf-8-sig"
+            ) as file:
+                reader = csv.DictReader(file)
+                if tuple(reader.fieldnames or ()) != headers:
+                    raise ValueError(
+                        "Tệp sinh viên mẫu không có đúng các cột yêu cầu."
+                    )
+                students = []
+                student_ids = set()
+                for line_number, row in enumerate(reader, start=2):
+                    student = (
+                        row["Mã sinh viên"].strip(),
+                        row["Họ và tên"].strip(),
+                        row["Ngày sinh"].strip(),
+                        row["Giới tính"].strip(),
+                        row["Lớp"].strip(),
+                    )
+                    student_id, full_name, birth_date, _gender, class_name = student
+                    if (
+                        not student_id
+                        or not full_name
+                        or not class_name
+                        or not contains_letters_and_digits(student_id)
+                        or not contains_letters_and_digits(class_name)
+                        or not is_valid_birth_date(birth_date)
+                    ):
+                        raise ValueError(
+                            "Dữ liệu sinh viên mẫu không hợp lệ tại dòng {}.".format(
+                                line_number
+                            )
+                        )
+                    if student_id in student_ids:
+                        raise ValueError(
+                            "Mã sinh viên mẫu bị trùng tại dòng {}.".format(
+                                line_number
+                            )
+                        )
+                    student_ids.add(student_id)
+                    students.append(student)
+
+            if not students:
+                raise ValueError("Tệp sinh viên mẫu không có dữ liệu.")
+            connection.executemany(
+                """
+                INSERT INTO students(student_id, full_name, date_of_birth, gender, class_name)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                students,
+            )
+        return len(students)
+
     def save_student(self, student, original_id=None):
         columns = (
             "student_id", "full_name", "date_of_birth", "gender",
@@ -242,6 +309,106 @@ class Database:
                 """
             ).fetchall()
         return total, classes, averages
+
+
+def render_students_page(students, search=""):
+    rows = []
+    for student in students:
+        values = (
+            student["student_id"],
+            student["full_name"],
+            student["class_name"],
+            student["date_of_birth"],
+            student["gender"],
+        )
+        cells = "".join("<td>{}</td>".format(html.escape(str(value))) for value in values)
+        rows.append("<tr>{}</tr>".format(cells))
+    if not rows:
+        rows.append('<tr><td colspan="5" class="empty">Không tìm thấy sinh viên.</td></tr>')
+
+    return """<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Danh sách sinh viên</title>
+  <style>
+    body {{ margin: 0; padding: 32px; background: #f3f6fb; color: #172033;
+           font: 16px "Segoe UI", Arial, sans-serif; }}
+    main {{ max-width: 1050px; margin: auto; }}
+    h1 {{ color: #172554; }}
+    form {{ display: flex; gap: 8px; margin: 20px 0; }}
+    input, button {{ padding: 10px 12px; font: inherit; }}
+    input {{ flex: 1; border: 1px solid #cbd5e1; border-radius: 6px; }}
+    button {{ border: 0; border-radius: 6px; color: white; background: #2563eb; cursor: pointer; }}
+    table {{ width: 100%; border-collapse: collapse; background: white; }}
+    th, td {{ padding: 12px; border-bottom: 1px solid #e2e8f0; text-align: left; }}
+    th {{ background: #172554; color: white; }}
+    .empty {{ text-align: center; color: #64748b; }}
+    @media (max-width: 650px) {{
+      body {{ padding: 16px; }}
+      table {{ font-size: 13px; }}
+      th, td {{ padding: 8px 5px; }}
+    }}
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Danh sách sinh viên</h1>
+    <p>Tổng số: {count} sinh viên</p>
+    <form method="get" action="/">
+      <input name="q" value="{search}" placeholder="Tìm theo mã, họ tên hoặc lớp">
+      <button type="submit">Tìm kiếm</button>
+    </form>
+    <table>
+      <thead><tr><th>Mã sinh viên</th><th>Họ và tên</th><th>Lớp</th>
+      <th>Ngày sinh</th><th>Giới tính</th></tr></thead>
+      <tbody>{rows}</tbody>
+    </table>
+  </main>
+</body>
+</html>""".format(
+        count=len(students),
+        search=html.escape(search, quote=True),
+        rows="".join(rows),
+    )
+
+
+def create_web_handler(database):
+    class StudentListHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            request = urlparse(self.path)
+            if request.path != "/":
+                self.send_error(404)
+                return
+
+            search = parse_qs(request.query).get("q", [""])[0].strip()
+            page = render_students_page(database.students(search), search)
+            content = page.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(content)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(content)
+
+    return StudentListHandler
+
+
+def run_web():
+    database = Database(DATABASE_PATH)
+    created_count = database.seed_sample_students()
+    address = ("127.0.0.1", 8000)
+    with ThreadingHTTPServer(address, create_web_handler(database)) as server:
+        url = "http://127.0.0.1:8000/"
+        if created_count:
+            print("Đã tạo {} sinh viên mẫu trong students.db.".format(created_count))
+        print("Trang web đang chạy tại {} (nhấn Ctrl+C để dừng).".format(url))
+        webbrowser.open(url)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            print("\nĐã dừng máy chủ web.")
 
 
 class StudentManagementApp(tk.Tk):
@@ -791,5 +958,19 @@ class StudentManagementApp(tk.Tk):
         ttk.Button(card, text="Đăng xuất", command=self.show_authentication).pack(anchor="w")
 
 
+def main():
+    parser = argparse.ArgumentParser(description="Quản lý sinh viên")
+    parser.add_argument(
+        "--web",
+        action="store_true",
+        help="Mở danh sách sinh viên trên web tại http://127.0.0.1:8000/",
+    )
+    arguments = parser.parse_args()
+    if arguments.web:
+        run_web()
+    else:
+        StudentManagementApp().mainloop()
+
+
 if __name__ == "__main__":
-    StudentManagementApp().mainloop()
+    main()
