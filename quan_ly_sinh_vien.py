@@ -7,6 +7,7 @@ import hmac
 import re
 import secrets
 import sqlite3
+import sys
 import tkinter as tk
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -396,6 +397,8 @@ def create_web_handler(database):
 
 
 def run_web():
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     database = Database(DATABASE_PATH)
     created_count = database.seed_sample_students()
     address = ("127.0.0.1", 8000)
@@ -419,6 +422,7 @@ class StudentManagementApp(tk.Tk):
         self.minsize(1000, 650)
         self.configure(bg=BACKGROUND)
         self.database = Database(DATABASE_PATH)
+        self.database.seed_sample_students()
         self.username = ""
         self.current_page = ""
         self._configure_style()
