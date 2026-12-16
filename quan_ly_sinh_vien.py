@@ -1,9 +1,6 @@
 import csv
 import datetime
-import hashlib
-import hmac
 import re
-import secrets
 import sqlite3
 import tkinter as tk
 from contextlib import contextmanager
@@ -70,11 +67,7 @@ class Database:
         with self.connect() as connection:
             connection.executescript(
                 """
-                CREATE TABLE IF NOT EXISTS managers (
-                    username TEXT PRIMARY KEY,
-                    salt TEXT NOT NULL,
-                    password_hash TEXT NOT NULL
-                );
+                DROP TABLE IF EXISTS managers;
                 CREATE TABLE IF NOT EXISTS students (
                     student_id TEXT PRIMARY KEY,
                     full_name TEXT NOT NULL,
@@ -95,48 +88,6 @@ class Database:
                 );
                 """
             )
-
-    @staticmethod
-    def hash_password(password, salt=None):
-        salt = salt or secrets.token_hex(16)
-        digest = hashlib.pbkdf2_hmac(
-            "sha256", password.encode("utf-8"), bytes.fromhex(salt), 200000
-        ).hex()
-        return salt, digest
-
-    def has_manager(self):
-        with self.connect() as connection:
-            return connection.execute("SELECT 1 FROM managers LIMIT 1").fetchone() is not None
-
-    def create_manager(self, username, password):
-        salt, password_hash = self.hash_password(password)
-        with self.connect() as connection:
-            connection.execute(
-                "INSERT INTO managers(username, salt, password_hash) VALUES (?, ?, ?)",
-                (username, salt, password_hash),
-            )
-
-    def verify_manager(self, username, password):
-        with self.connect() as connection:
-            manager = connection.execute(
-                "SELECT salt, password_hash FROM managers WHERE username = ?",
-                (username,),
-            ).fetchone()
-        if manager is None:
-            return False
-        _, password_hash = self.hash_password(password, manager["salt"])
-        return hmac.compare_digest(password_hash, manager["password_hash"])
-
-    def change_password(self, username, old_password, new_password):
-        if not self.verify_manager(username, old_password):
-            return False
-        salt, password_hash = self.hash_password(new_password)
-        with self.connect() as connection:
-            connection.execute(
-                "UPDATE managers SET salt = ?, password_hash = ? WHERE username = ?",
-                (salt, password_hash, username),
-            )
-        return True
 
     def students(self, search=""):
         query = """
