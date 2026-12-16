@@ -419,6 +419,7 @@ class StudentManagementApp(tk.Tk):
         self.minsize(1000, 650)
         self.configure(bg=BACKGROUND)
         self.database = Database(DATABASE_PATH)
+        self.database.seed_sample_students()
         self.username = ""
         self.current_page = ""
         self._configure_style()
